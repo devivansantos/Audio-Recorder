@@ -1,0 +1,1508 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Audio Recorder</title>
+  <style>
+    :root {
+      --bg: #121212;
+      --surface: #1e1e1e;
+      --surface-2: #282828;
+      --text: #f5f5f5;
+      --text-muted: #9e9e9e;
+      --accent: #e53935;
+      --accent-glow: rgba(229, 57, 53, 0.35);
+      --green: #43a047;
+      --amber: #ffb300;
+      --border: #2e2e2e;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      height: 100%;
+      width: 100%;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+      overflow: hidden;
+    }
+
+    .app-container {
+      position: relative;
+      width: 100%;
+      max-width: 480px;
+      height: 100dvh;
+      margin: 0 auto;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+    }
+
+    /* Cabecera */
+    .header {
+      padding: 20px 20px 10px;
+      text-align: center;
+      z-index: 2;
+    }
+
+    .filename-input {
+      width: 100%;
+      background: transparent;
+      border: none;
+      border-bottom: 1px solid transparent;
+      color: var(--text);
+      font-size: 1.05rem;
+      font-weight: 500;
+      text-align: center;
+      padding: 4px 8px;
+      outline: none;
+      user-select: text;
+      transition: border-color 0.2s;
+    }
+
+    .filename-input:focus {
+      border-bottom-color: var(--accent);
+    }
+
+    .meta-info {
+      margin-top: 6px;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      letter-spacing: 0.3px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Zona Central: Onda + Reloj + Medidor dB */
+    .center-stage {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 0 24px;
+      gap: 22px;
+    }
+
+    /* Onda: oculta en reposo, visible solo al grabar */
+    .waveform-wrapper {
+      width: 100%;
+      height: 76px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .waveform-wrapper.active {
+      display: flex;
+    }
+
+    #waveformCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Reloj */
+    .timer-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+
+    .rec-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background-color: var(--accent);
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+
+    .rec-dot.recording {
+      opacity: 1;
+      animation: pulseDot 1.1s infinite ease-in-out;
+    }
+
+    .rec-dot.paused {
+      opacity: 0.6;
+      background-color: var(--amber);
+      animation: none;
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(0.75); opacity: 0.35; }
+    }
+
+    .timer {
+      font-size: 3.1rem;
+      font-weight: 300;
+      letter-spacing: 2px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+
+    /* Medidor de dB + Deslizador integrado (-9 a +9) */
+    .db-control-box {
+      width: 100%;
+      padding: 12px 4px 6px;
+    }
+
+    .db-header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .db-gain-badge {
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 3px 9px;
+      border-radius: 12px;
+      font-size: 0.75rem;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid var(--border);
+    }
+
+    .db-slider-wrapper {
+      position: relative;
+      width: 100%;
+      height: 32px;
+      display: flex;
+      align-items: center;
+    }
+
+    /* Pista base del medidor */
+    .db-track {
+      position: relative;
+      width: 100%;
+      height: 6px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    /* Relleno dinámico de nivel dB en vivo */
+    .db-meter-fill {
+      position: absolute;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 0%;
+      background: linear-gradient(90deg, var(--green) 0%, var(--green) 60%, var(--amber) 82%, var(--accent) 100%);
+      border-radius: 999px;
+      transition: width 0.04s linear;
+    }
+
+    /* Marca de pico (Peak hold) */
+    .db-peak-marker {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      left: 0%;
+      background: #ffffff;
+      opacity: 0.9;
+      transition: left 0.06s linear;
+    }
+
+    /* Input range superpuesto transparente para mover el pulgar blanco */
+    .db-range-input {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 32px;
+      margin: 0;
+      background: transparent;
+      -webkit-appearance: none;
+      appearance: none;
+      cursor: pointer;
+      z-index: 3;
+    }
+
+    .db-range-input:focus {
+      outline: none;
+    }
+
+    .db-range-input::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 5px rgba(0, 0, 0, 0.65);
+      border: 2px solid var(--bg);
+      cursor: pointer;
+    }
+
+    .db-range-input::-moz-range-thumb {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 5px rgba(0, 0, 0, 0.65);
+      border: 2px solid var(--bg);
+      cursor: pointer;
+    }
+
+    /* Marcas -9, -6, -3, 0, +3, +6, +9 */
+    .db-ticks {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 6px;
+      padding: 0 2px;
+    }
+
+    .db-tick {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      font-size: 0.68rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      width: 22px;
+    }
+
+    .db-tick::before {
+      content: "";
+      display: block;
+      width: 1px;
+      height: 4px;
+      background: #555;
+      margin-bottom: 3px;
+    }
+
+    .db-tick.zero {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .db-tick.zero::before {
+      background: var(--text);
+      height: 6px;
+    }
+
+    /* Barra inferior de controles */
+    .bottom-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 28px 32px;
+    }
+
+    .icon-btn {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.2s, color 0.2s;
+    }
+
+    .icon-btn:active {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .center-controls {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .record-btn {
+      width: 74px;
+      height: 74px;
+      border-radius: 50%;
+      border: 3px solid rgba(255, 255, 255, 0.16);
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+      transition: transform 0.15s;
+    }
+
+    .record-btn:active {
+      transform: scale(0.94);
+    }
+
+    .record-inner {
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      background: var(--accent);
+      transition: all 0.2s ease;
+    }
+
+    .record-btn.recording .record-inner {
+      width: 24px;
+      height: 24px;
+      border-radius: 5px;
+    }
+
+    .secondary-rec-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .secondary-rec-btn.visible {
+      display: flex;
+    }
+
+    /* Subpantallas deslizables (Configuración y Grabaciones) */
+    .subscreen {
+      position: absolute;
+      inset: 0;
+      background: var(--bg);
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      transform: translateX(100%);
+      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+    }
+
+    .subscreen.left {
+      transform: translateX(-100%);
+    }
+
+    .subscreen.open {
+      transform: translateX(0);
+      pointer-events: auto;
+    }
+
+    .sub-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .sub-title {
+      font-size: 1.08rem;
+      font-weight: 600;
+      flex: 1;
+    }
+
+    .sub-subtitle {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+    }
+
+    .sub-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .setting-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .setting-label {
+      font-size: 0.92rem;
+      font-weight: 500;
+    }
+
+    .setting-desc {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    select, .text-input, .action-btn {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.86rem;
+      outline: none;
+    }
+
+    .action-btn {
+      cursor: pointer;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .action-btn:active {
+      opacity: 0.8;
+    }
+
+    /* Lista de grabaciones */
+    .search-input {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      color: var(--text);
+      font-size: 0.9rem;
+      outline: none;
+      user-select: text;
+    }
+
+    .rec-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .rec-item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .rec-item-name {
+      font-size: 0.93rem;
+      font-weight: 500;
+      word-break: break-all;
+    }
+
+    .rec-item-meta {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    .rec-item-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .mini-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .mini-btn.danger {
+      color: #ef5350;
+    }
+
+    .player-bar {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border);
+    }
+
+    .player-bar.active {
+      display: flex;
+    }
+
+    .player-scrubber {
+      width: 100%;
+      accent-color: var(--accent);
+    }
+
+    .player-times {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .empty-state {
+      text-align: center;
+      color: var(--text-muted);
+      padding: 48px 16px;
+      font-size: 0.9rem;
+    }
+
+    .toast {
+      position: absolute;
+      bottom: 105px;
+      left: 50%;
+      transform: translateX(-50%) translateY(12px);
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 20px;
+      font-size: 0.8rem;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+      z-index: 50;
+      white-space: nowrap;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-container" id="appRoot">
+    <!-- Cabecera -->
+    <header class="header">
+      <input type="text" id="filenameInput" class="filename-input" spellcheck="false" />
+      <div class="meta-info" id="metaInfo">0.00 MB · 128 kbps · 44.1 kHz · Mono</div>
+    </header>
+
+    <!-- Centro -->
+    <main class="center-stage">
+      <!-- Onda (solo visible durante grabación) -->
+      <div class="waveform-wrapper" id="waveformWrapper">
+        <canvas id="waveformCanvas"></canvas>
+      </div>
+
+      <!-- Reloj -->
+      <div class="timer-row">
+        <span class="rec-dot" id="recDot"></span>
+        <div class="timer" id="timerDisplay">00:00:00</div>
+      </div>
+
+      <!-- Medidor dB (-9 a +9) + Deslizador integrado -->
+      <div class="db-control-box">
+        <div class="db-header-row">
+          <span id="liveDbText">-9.0 dB</span>
+          <button type="button" class="db-gain-badge" id="gainResetBtn" title="Pulsa para volver a 0.0 dB">0.0 dB</button>
+        </div>
+
+        <div class="db-slider-wrapper">
+          <div class="db-track">
+            <div class="db-meter-fill" id="dbMeterFill"></div>
+            <div class="db-peak-marker" id="dbPeakMarker"></div>
+          </div>
+          <input type="range" id="gainSlider" class="db-range-input" min="-9" max="9" step="0.5" value="0" aria-label="Ganancia dB" />
+        </div>
+
+        <div class="db-ticks">
+          <span class="db-tick">-9</span>
+          <span class="db-tick">-6</span>
+          <span class="db-tick">-3</span>
+          <span class="db-tick zero">0</span>
+          <span class="db-tick">+3</span>
+          <span class="db-tick">+6</span>
+          <span class="db-tick">+9</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- Controles inferiores -->
+    <footer class="bottom-bar">
+      <button type="button" class="icon-btn" id="openSettingsBtn" aria-label="Configuración">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+
+      <div class="center-controls">
+        <button type="button" class="secondary-rec-btn" id="pauseBtn" aria-label="Pausar o reanudar">
+          <svg id="pauseIcon" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+            <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+            <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+          </svg>
+        </button>
+
+        <button type="button" class="record-btn" id="recordBtn" aria-label="Grabar o detener">
+          <div class="record-inner"></div>
+        </button>
+      </div>
+
+      <button type="button" class="icon-btn" id="openListBtn" aria-label="Lista de grabaciones">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="8" y1="6" x2="21" y2="6"></line>
+          <line x1="8" y1="12" x2="21" y2="12"></line>
+          <line x1="8" y1="18" x2="21" y2="18"></line>
+          <line x1="3" y1="6" x2="3.01" y2="6"></line>
+          <line x1="3" y1="12" x2="3.01" y2="12"></line>
+          <line x1="3" y1="18" x2="3.01" y2="18"></line>
+        </svg>
+      </button>
+    </footer>
+
+    <!-- Pantalla de Configuración -->
+    <section class="subscreen left" id="settingsScreen">
+      <div class="sub-header">
+        <button type="button" class="icon-btn" id="closeSettingsBtn" aria-label="Volver">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
+        </button>
+        <div class="sub-title">Configuración</div>
+      </div>
+
+      <div class="sub-body">
+        <div class="setting-card">
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Canales de audio</div>
+              <div class="setting-desc">Captura en 1 canal (Mono) o 2 canales (Estéreo)</div>
+            </div>
+            <select id="channelSelect">
+              <option value="1">Mono</option>
+              <option value="2">Estéreo</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Tasa de bits (Bitrate)</div>
+              <div class="setting-desc">Calidad de compresión de audio</div>
+            </div>
+            <select id="bitrateSelect">
+              <option value="64000">64 kbps</option>
+              <option value="128000" selected>128 kbps</option>
+              <option value="192000">192 kbps</option>
+              <option value="256000">256 kbps</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Frecuencia de muestreo</div>
+              <div class="setting-desc">Resolución temporal del audio</div>
+            </div>
+            <select id="sampleRateSelect">
+              <option value="44100" selected>44.1 kHz</option>
+              <option value="48000">48 kHz</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-label">Ruta de guardado</div>
+          <div class="setting-desc">Selecciona carpeta del dispositivo (si el navegador lo soporta) o indica la ruta preferida</div>
+          <div class="setting-row">
+            <input type="text" id="savePathInput" class="text-input" style="flex:1; user-select:text;" value="/Recordings/AudioRecorder" />
+            <button type="button" class="action-btn" id="pickFolderBtn">Carpeta</button>
+          </div>
+          <div class="setting-desc" id="folderStatusText">Guardado local en la lista de la app</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pantalla de Lista de Grabaciones -->
+    <section class="subscreen" id="recordingsScreen">
+      <div class="sub-header">
+        <button type="button" class="icon-btn" id="closeListBtn" aria-label="Volver">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
+        </button>
+        <div class="sub-title">Grabaciones</div>
+        <div class="sub-subtitle" id="totalSummary">0 archivos · 0.00 MB</div>
+      </div>
+
+      <div class="sub-body">
+        <input type="search" id="searchInput" class="search-input" placeholder="Buscar grabación..." />
+        <div id="recordingsList" style="display:flex; flex-direction:column; gap:10px;"></div>
+      </div>
+    </section>
+
+    <div class="toast" id="toast"></div>
+  </div>
+
+  <script>
+    // --- Utilidades de formato ---
+    function generateDefaultFilename() {
+      const now = new Date();
+      const dd = String(now.getDate()).padStart(2, '0');
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const yyyy = now.getFullYear();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const min = String(now.getMinutes()).padStart(2, '0');
+      return `Record${dd}${mm}${yyyy}-${hh}${min}`;
+    }
+
+    function formatDuration(ms) {
+      const totalSec = Math.floor(ms / 1000);
+      const hrs = String(Math.floor(totalSec / 3600)).padStart(2, '0');
+      const mins = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
+      const secs = String(totalSec % 60).padStart(2, '0');
+      return `${hrs}:${mins}:${secs}`;
+    }
+
+    function formatShortTime(sec) {
+      if (!isFinite(sec) || sec < 0) sec = 0;
+      const m = String(Math.floor(sec / 60)).padStart(2, '0');
+      const s = String(Math.floor(sec % 60)).padStart(2, '0');
+      return `${m}:${s}`;
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(t._timer);
+      t._timer = setTimeout(() => t.classList.remove('show'), 2200);
+    }
+
+    // --- Estado y Configuración ---
+    const state = {
+      channels: Number(localStorage.getItem('ar_channels') || 1),
+      bitrate: Number(localStorage.getItem('ar_bitrate') || 128000),
+      sampleRate: Number(localStorage.getItem('ar_sampleRate') || 44100),
+      savePath: localStorage.getItem('ar_savePath') || '/Recordings/AudioRecorder',
+      gainDb: 0,
+      isRecording: false,
+      isPaused: false,
+      elapsedMs: 0,
+      recordedBytes: 0,
+      dirHandle: null
+    };
+
+    // Referencias DOM
+    const filenameInput = document.getElementById('filenameInput');
+    const metaInfo = document.getElementById('metaInfo');
+    const waveformWrapper = document.getElementById('waveformWrapper');
+    const waveformCanvas = document.getElementById('waveformCanvas');
+    const recDot = document.getElementById('recDot');
+    const timerDisplay = document.getElementById('timerDisplay');
+    const liveDbText = document.getElementById('liveDbText');
+    const gainResetBtn = document.getElementById('gainResetBtn');
+    const gainSlider = document.getElementById('gainSlider');
+    const dbMeterFill = document.getElementById('dbMeterFill');
+    const dbPeakMarker = document.getElementById('dbPeakMarker');
+    const recordBtn = document.getElementById('recordBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const pauseIcon = document.getElementById('pauseIcon');
+
+    const settingsScreen = document.getElementById('settingsScreen');
+    const recordingsScreen = document.getElementById('recordingsScreen');
+    const channelSelect = document.getElementById('channelSelect');
+    const bitrateSelect = document.getElementById('bitrateSelect');
+    const sampleRateSelect = document.getElementById('sampleRateSelect');
+    const savePathInput = document.getElementById('savePathInput');
+    const folderStatusText = document.getElementById('folderStatusText');
+    const recordingsList = document.getElementById('recordingsList');
+    const totalSummary = document.getElementById('totalSummary');
+    const searchInput = document.getElementById('searchInput');
+
+    // Inicializar valores UI
+    filenameInput.value = generateDefaultFilename();
+    channelSelect.value = String(state.channels);
+    bitrateSelect.value = String(state.bitrate);
+    sampleRateSelect.value = String(state.sampleRate);
+    savePathInput.value = state.savePath;
+
+    function updateMetaHeader() {
+      const mb = (state.recordedBytes / (1024 * 1024)).toFixed(2);
+      const kbps = Math.round(state.bitrate / 1000);
+      const khz = (state.sampleRate / 1000).toFixed(1).replace('.0', '');
+      const chLabel = state.channels === 2 ? 'Estéreo' : 'Mono';
+      metaInfo.textContent = `${mb} MB · ${kbps} kbps · ${khz} kHz · ${chLabel}`;
+    }
+    updateMetaHeader();
+
+    // --- IndexedDB para persistir grabaciones ---
+    const DB_NAME = 'AudioRecorderDB';
+    const STORE_NAME = 'recordings';
+
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function saveRecordingToDB(rec) {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put(rec);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function getAllRecordingsFromDB() {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).getAll();
+        req.onsuccess = () => resolve(req.result.sort((a, b) => b.createdAt - a.createdAt));
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function deleteRecordingFromDB(id) {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    // --- Web Audio API & Monitorización en tiempo real ---
+    let audioCtx = null;
+    let micStream = null;
+    let sourceNode = null;
+    let gainNode = null;
+    let analyserNode = null;
+    let destNode = null;
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let timeDomainBuffer = null;
+    let peakDb = -9;
+    let lastPeakTime = 0;
+    let waveHistory = new Array(64).fill(0);
+    let audioReady = false;
+    let initInProgress = false;
+
+    async function initAudioEngine() {
+      if (initInProgress) return;
+      if (audioReady && micStream && micStream.active) {
+        if (audioCtx && audioCtx.state === 'suspended') {
+          await audioCtx.resume().catch(() => {});
+        }
+        return;
+      }
+
+      initInProgress = true;
+      try {
+        if (micStream) {
+          micStream.getTracks().forEach(t => t.stop());
+        }
+
+        const constraints = {
+          audio: {
+            channelCount: { ideal: state.channels },
+            sampleRate: { ideal: state.sampleRate },
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+          }
+        };
+
+        micStream = await navigator.mediaDevices.getUserMedia(constraints);
+
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!audioCtx) {
+          audioCtx = new AudioContextClass({ sampleRate: state.sampleRate });
+        }
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume();
+        }
+
+        sourceNode = audioCtx.createMediaStreamSource(micStream);
+        gainNode = audioCtx.createGain();
+        gainNode.gain.value = Math.pow(10, state.gainDb / 20);
+
+        analyserNode = audioCtx.createAnalyser();
+        analyserNode.fftSize = 1024;
+        analyserNode.smoothingTimeConstant = 0.25;
+        timeDomainBuffer = new Float32Array(analyserNode.fftSize);
+
+        destNode = audioCtx.createMediaStreamDestination();
+        destNode.channelCount = state.channels;
+
+        sourceNode.connect(gainNode);
+        gainNode.connect(analyserNode);
+        gainNode.connect(destNode);
+
+        audioReady = true;
+      } catch (err) {
+        console.warn('Error al inicializar micrófono:', err);
+        audioReady = false;
+      } finally {
+        initInProgress = false;
+      }
+    }
+
+    // Reanudar contexto de audio en cualquier interacción del usuario
+    function ensureAudioAwake() {
+      if (!audioReady) {
+        initAudioEngine();
+      } else if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+    }
+
+    ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(evt => {
+      window.addEventListener(evt, ensureAudioAwake, { passive: true });
+    });
+
+    // Control de ganancia (-9 a +9 dB)
+    function updateGainFromSlider() {
+      state.gainDb = parseFloat(gainSlider.value);
+      const sign = state.gainDb > 0 ? '+' : '';
+      gainResetBtn.textContent = `${sign}${state.gainDb.toFixed(1)} dB`;
+      if (gainNode && audioCtx) {
+        gainNode.gain.setTargetAtTime(Math.pow(10, state.gainDb / 20), audioCtx.currentTime, 0.015);
+      }
+    }
+
+    gainSlider.addEventListener('input', () => {
+      ensureAudioAwake();
+      updateGainFromSlider();
+    });
+
+    gainResetBtn.addEventListener('click', () => {
+      ensureAudioAwake();
+      gainSlider.value = 0;
+      updateGainFromSlider();
+    });
+
+    // Bucle de renderizado: Medidor de dB (-9 a +9) siempre activo + Onda solo al grabar
+    function renderLoop(now) {
+      let currentDb = -9.0;
+
+      if (audioReady && analyserNode && timeDomainBuffer) {
+        if (audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+
+        analyserNode.getFloatTimeDomainData(timeDomainBuffer);
+        let sumSq = 0;
+        for (let i = 0; i < timeDomainBuffer.length; i++) {
+          const s = timeDomainBuffer[i];
+          sumSq += s * s;
+        }
+        const rms = Math.sqrt(sumSq / timeDomainBuffer.length);
+        // Convertir RMS (post-gainNode) a escala visual calibrada de -9 a +9 dB
+        const dbfs = rms > 0.00001 ? 20 * Math.log10(rms) : -60;
+        // Rango útil: -50 dBFS -> -9 dB | -6 dBFS -> +9 dB
+        const norm = Math.max(0, Math.min(1, (dbfs + 50) / 44));
+        currentDb = -9 + norm * 18;
+
+        if (state.isRecording && !state.isPaused) {
+          waveHistory.push(norm);
+          if (waveHistory.length > 64) waveHistory.shift();
+        }
+      }
+
+      // Actualizar barra medidora de dB
+      const pct = Math.max(0, Math.min(100, ((currentDb + 9) / 18) * 100));
+      dbMeterFill.style.width = `${pct}%`;
+
+      // Retención de pico (Peak Hold)
+      if (currentDb >= peakDb || now - lastPeakTime > 1200) {
+        peakDb = currentDb;
+        lastPeakTime = now;
+      } else {
+        peakDb = Math.max(-9, peakDb - 0.18);
+      }
+      const peakPct = Math.max(0, Math.min(100, ((peakDb + 9) / 18) * 100));
+      dbPeakMarker.style.left = `calc(${peakPct}% - 1px)`;
+      liveDbText.textContent = `${currentDb > 0 ? '+' : ''}${currentDb.toFixed(1)} dB`;
+
+      // Dibujar onda únicamente cuando está grabando
+      if (state.isRecording) {
+        drawWaveform();
+      }
+
+      requestAnimationFrame(renderLoop);
+    }
+
+    function drawWaveform() {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = waveformCanvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      if (waveformCanvas.width !== Math.round(rect.width * dpr) || waveformCanvas.height !== Math.round(rect.height * dpr)) {
+        waveformCanvas.width = Math.round(rect.width * dpr);
+        waveformCanvas.height = Math.round(rect.height * dpr);
+      }
+
+      const ctx = waveformCanvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, rect.width, rect.height);
+
+      const midY = rect.height / 2;
+      const barCount = waveHistory.length;
+      const step = rect.width / barCount;
+      const barWidth = Math.max(2, step * 0.55);
+
+      ctx.fillStyle = state.isPaused ? '#ffb300' : '#e53935';
+      for (let i = 0; i < barCount; i++) {
+        const amp = Math.max(0.04, waveHistory[i]);
+        const barH = amp * (rect.height * 0.88);
+        const x = i * step + (step - barWidth) / 2;
+        const y = midY - barH / 2;
+        ctx.beginPath();
+        ctx.roundRect(x, y, barWidth, barH, 2);
+        ctx.fill();
+      }
+    }
+
+    // --- Lógica de Grabación ---
+    let timerInterval = null;
+    let lastTick = 0;
+
+    function getSupportedMimeType() {
+      const types = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus'
+      ];
+      if (typeof MediaRecorder === 'undefined') return '';
+      for (const t of types) {
+        if (MediaRecorder.isTypeSupported(t)) return t;
+      }
+      return '';
+    }
+
+    async function startRecording() {
+      await initAudioEngine();
+      if (!audioReady || !destNode) {
+        showToast('Concede permiso de micrófono para grabar');
+        return;
+      }
+
+      recordedChunks = [];
+      state.elapsedMs = 0;
+      state.recordedBytes = 0;
+      waveHistory.fill(0);
+      updateMetaHeader();
+
+      const mimeType = getSupportedMimeType();
+      const options = { audioBitsPerSecond: state.bitrate };
+      if (mimeType) options.mimeType = mimeType;
+
+      try {
+        mediaRecorder = new MediaRecorder(destNode.stream, options);
+      } catch (e) {
+        mediaRecorder = new MediaRecorder(destNode.stream);
+      }
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          recordedChunks.push(e.data);
+          state.recordedBytes += e.data.size;
+          updateMetaHeader();
+        }
+      };
+
+      mediaRecorder.onstop = async () => {
+        const finalType = mediaRecorder.mimeType || 'audio/webm';
+        const ext = finalType.includes('mp4') ? 'm4a' : (finalType.includes('ogg') ? 'ogg' : 'webm');
+        const blob = new Blob(recordedChunks, { type: finalType });
+        const cleanName = (filenameInput.value.trim() || generateDefaultFilename()).replace(/[\/:*?"<>|]/g, '_');
+        const fullName = `${cleanName}.${ext}`;
+
+        const recObj = {
+          id: String(Date.now()),
+          name: fullName,
+          blob,
+          size: blob.size,
+          durationMs: state.elapsedMs,
+          bitrate: state.bitrate,
+          sampleRate: state.sampleRate,
+          channels: state.channels,
+          createdAt: Date.now()
+        };
+
+        await saveRecordingToDB(recObj);
+
+        // Guardar también en carpeta elegida si existe File System Access handle
+        if (state.dirHandle) {
+          try {
+            const fileHandle = await state.dirHandle.getFileHandle(fullName, { create: true });
+            const writable = await fileHandle.createWritable();
+            await writable.write(blob);
+            await writable.close();
+            showToast(`Guardado en carpeta: ${fullName}`);
+          } catch (err) {
+            showToast(`Guardado en la app: ${fullName}`);
+          }
+        } else {
+          showToast(`Grabación guardada: ${fullName}`);
+        }
+
+        // Preparar siguiente nombre por defecto
+        filenameInput.value = generateDefaultFilename();
+        state.recordedBytes = 0;
+        state.elapsedMs = 0;
+        timerDisplay.textContent = '00:00:00';
+        updateMetaHeader();
+      };
+
+      mediaRecorder.start(250);
+      state.isRecording = true;
+      state.isPaused = false;
+
+      // UI estado grabando
+      recordBtn.classList.add('recording');
+      pauseBtn.classList.add('visible');
+      recDot.className = 'rec-dot recording';
+      waveformWrapper.classList.add('active');
+
+      lastTick = performance.now();
+      timerInterval = setInterval(() => {
+        if (!state.isPaused) {
+          const now = performance.now();
+          state.elapsedMs += now - lastTick;
+          lastTick = now;
+          timerDisplay.textContent = formatDuration(state.elapsedMs);
+        } else {
+          lastTick = performance.now();
+        }
+      }, 100);
+    }
+
+    function stopRecording() {
+      if (!state.isRecording) return;
+      state.isRecording = false;
+      state.isPaused = false;
+      clearInterval(timerInterval);
+
+      recordBtn.classList.remove('recording');
+      pauseBtn.classList.remove('visible');
+      recDot.className = 'rec-dot';
+      waveformWrapper.classList.remove('active');
+      updatePauseIcon();
+
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+      }
+    }
+
+    function togglePauseRecording() {
+      if (!state.isRecording || !mediaRecorder) return;
+      if (!state.isPaused) {
+        if (mediaRecorder.state === 'recording') mediaRecorder.pause();
+        state.isPaused = true;
+        recDot.className = 'rec-dot paused';
+      } else {
+        if (mediaRecorder.state === 'paused') mediaRecorder.resume();
+        state.isPaused = false;
+        lastTick = performance.now();
+        recDot.className = 'rec-dot recording';
+      }
+      updatePauseIcon();
+    }
+
+    function updatePauseIcon() {
+      if (state.isPaused) {
+        pauseIcon.innerHTML = '<polygon points="6 4 20 12 6 20 6 4"></polygon>';
+      } else {
+        pauseIcon.innerHTML = '<rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect>';
+      }
+    }
+
+    recordBtn.addEventListener('click', () => {
+      if (!state.isRecording) {
+        startRecording();
+      } else {
+        stopRecording();
+      }
+    });
+
+    pauseBtn.addEventListener('click', togglePauseRecording);
+
+    // --- Configuración ---
+    document.getElementById('openSettingsBtn').addEventListener('click', () => {
+      settingsScreen.classList.add('open');
+    });
+
+    document.getElementById('closeSettingsBtn').addEventListener('click', () => {
+      settingsScreen.classList.remove('open');
+    });
+
+    channelSelect.addEventListener('change', async () => {
+      state.channels = Number(channelSelect.value);
+      localStorage.setItem('ar_channels', String(state.channels));
+      updateMetaHeader();
+      if (!state.isRecording) {
+        audioReady = false;
+        await initAudioEngine();
+      }
+    });
+
+    bitrateSelect.addEventListener('change', () => {
+      state.bitrate = Number(bitrateSelect.value);
+      localStorage.setItem('ar_bitrate', String(state.bitrate));
+      updateMetaHeader();
+    });
+
+    sampleRateSelect.addEventListener('change', async () => {
+      state.sampleRate = Number(sampleRateSelect.value);
+      localStorage.setItem('ar_sampleRate', String(state.sampleRate));
+      updateMetaHeader();
+      if (!state.isRecording) {
+        if (audioCtx) {
+          await audioCtx.close().catch(() => {});
+          audioCtx = null;
+        }
+        audioReady = false;
+        await initAudioEngine();
+      }
+    });
+
+    savePathInput.addEventListener('input', () => {
+      state.savePath = savePathInput.value;
+      localStorage.setItem('ar_savePath', state.savePath);
+    });
+
+    document.getElementById('pickFolderBtn').addEventListener('click', async () => {
+      if ('showDirectoryPicker' in window) {
+        try {
+          const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+          state.dirHandle = handle;
+          savePathInput.value = `/${handle.name}`;
+          state.savePath = savePathInput.value;
+          localStorage.setItem('ar_savePath', state.savePath);
+          folderStatusText.textContent = `Carpeta vinculada: ${handle.name}`;
+          showToast(`Carpeta seleccionada: ${handle.name}`);
+        } catch (err) {
+          // Cancelado por el usuario
+        }
+      } else {
+        showToast('Selector nativo no disponible; se usará descarga/lista');
+      }
+    });
+
+    // --- Lista de Grabaciones y Reproductor ---
+    let currentAudio = null;
+    let currentPlayingId = null;
+
+    function stopCurrentPlayback() {
+      if (currentAudio) {
+        currentAudio.pause();
+        currentAudio = null;
+      }
+      currentPlayingId = null;
+    }
+
+    async function renderRecordingsList() {
+      const all = await getAllRecordingsFromDB();
+      const query = searchInput.value.trim().toLowerCase();
+      const filtered = query ? all.filter(r => r.name.toLowerCase().includes(query)) : all;
+
+      const totalBytes = all.reduce((acc, r) => acc + (r.size || 0), 0);
+      totalSummary.textContent = `${all.length} ${all.length === 1 ? 'archivo' : 'archivos'} · ${(totalBytes / (1024 * 1024)).toFixed(2)} MB`;
+
+      recordingsList.innerHTML = '';
+      if (filtered.length === 0) {
+        recordingsList.innerHTML = '<div class="empty-state">No hay grabaciones todavía</div>';
+        return;
+      }
+
+      filtered.forEach(rec => {
+        const item = document.createElement('div');
+        item.className = 'rec-item';
+
+        const mb = ((rec.size || 0) / (1024 * 1024)).toFixed(2);
+        const dur = formatDuration(rec.durationMs || 0);
+        const kbps = Math.round((rec.bitrate || 128000) / 1000);
+        const khz = ((rec.sampleRate || 44100) / 1000).toFixed(1).replace('.0', '');
+        const ch = rec.channels === 2 ? 'Estéreo' : 'Mono';
+
+        item.innerHTML = `
+          <div class="rec-item-top">
+            <div style="min-width:0; flex:1;">
+              <div class="rec-item-name">${rec.name}</div>
+              <div class="rec-item-meta">${dur} · ${mb} MB · ${kbps} kbps · ${khz} kHz · ${ch}</div>
+            </div>
+            <div class="rec-item-actions">
+              <button type="button" class="mini-btn play-btn" title="Reproducir">▶</button>
+              <button type="button" class="mini-btn download-btn" title="Descargar">⬇</button>
+              <button type="button" class="mini-btn danger delete-btn" title="Eliminar">✕</button>
+            </div>
+          </div>
+          <div class="player-bar">
+            <input type="range" class="player-scrubber" min="0" max="100" step="0.1" value="0" />
+            <div class="player-times">
+              <span class="cur-time">00:00</span>
+              <span class="tot-time">${formatShortTime((rec.durationMs || 0) / 1000)}</span>
+            </div>
+          </div>
+        `;
+
+        const playBtn = item.querySelector('.play-btn');
+        const downloadBtn = item.querySelector('.download-btn');
+        const deleteBtn = item.querySelector('.delete-btn');
+        const playerBar = item.querySelector('.player-bar');
+        const scrubber = item.querySelector('.player-scrubber');
+        const curTimeEl = item.querySelector('.cur-time');
+        const totTimeEl = item.querySelector('.tot-time');
+
+        playBtn.addEventListener('click', () => {
+          if (currentPlayingId === rec.id && currentAudio) {
+            if (currentAudio.paused) {
+              currentAudio.play();
+              playBtn.textContent = '❚❚';
+            } else {
+              currentAudio.pause();
+              playBtn.textContent = '▶';
+            }
+            return;
+          }
+
+          stopCurrentPlayback();
+          document.querySelectorAll('.player-bar').forEach(b => b.classList.remove('active'));
+          document.querySelectorAll('.play-btn').forEach(b => b.textContent = '▶');
+
+          const url = URL.createObjectURL(rec.blob);
+          const audio = new Audio(url);
+          currentAudio = audio;
+          currentPlayingId = rec.id;
+
+          playerBar.classList.add('active');
+          playBtn.textContent = '❚❚';
+
+          audio.addEventListener('loadedmetadata', () => {
+            if (isFinite(audio.duration)) {
+              totTimeEl.textContent = formatShortTime(audio.duration);
+            }
+          });
+
+          audio.addEventListener('timeupdate', () => {
+            if (isFinite(audio.duration) && audio.duration > 0) {
+              scrubber.value = (audio.currentTime / audio.duration) * 100;
+              curTimeEl.textContent = formatShortTime(audio.currentTime);
+            }
+          });
+
+          audio.addEventListener('ended', () => {
+            playBtn.textContent = '▶';
+            scrubber.value = 0;
+            curTimeEl.textContent = '00:00';
+          });
+
+          scrubber.addEventListener('input', () => {
+            if (isFinite(audio.duration) && audio.duration > 0) {
+              audio.currentTime = (parseFloat(scrubber.value) / 100) * audio.duration;
+            }
+          });
+
+          audio.play();
+        });
+
+        downloadBtn.addEventListener('click', () => {
+          const url = URL.createObjectURL(rec.blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = rec.name;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+
+        let confirmDelete = false;
+        deleteBtn.addEventListener('click', async () => {
+          if (!confirmDelete) {
+            confirmDelete = true;
+            deleteBtn.textContent = '?';
+            deleteBtn.style.background = '#e53935';
+            deleteBtn.style.color = '#fff';
+            setTimeout(() => {
+              confirmDelete = false;
+              deleteBtn.textContent = '✕';
+              deleteBtn.style.background = '';
+              deleteBtn.style.color = '';
+            }, 2500);
+            return;
+          }
+          if (currentPlayingId === rec.id) stopCurrentPlayback();
+          await deleteRecordingFromDB(rec.id);
+          renderRecordingsList();
+          showToast('Grabación eliminada');
+        });
+
+        recordingsList.appendChild(item);
+      });
+    }
+
+    document.getElementById('openListBtn').addEventListener('click', () => {
+      renderRecordingsList();
+      recordingsScreen.classList.add('open');
+    });
+
+    document.getElementById('closeListBtn').addEventListener('click', () => {
+      stopCurrentPlayback();
+      recordingsScreen.classList.remove('open');
+    });
+
+    searchInput.addEventListener('input', renderRecordingsList);
+
+    // Arranque inicial del motor de audio y bucle visual
+    initAudioEngine();
+    requestAnimationFrame(renderLoop);
+  </script>
+</body>
+</html>
