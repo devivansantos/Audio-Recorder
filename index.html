@@ -153,7 +153,7 @@
       color: var(--text);
     }
 
-    /* Medidor de dB + Deslizador integrado (-9 a +9) */
+    /* Medidor de dB + Deslizador integrado (-18 a +6) */
     .db-control-box {
       width: 100%;
       padding: 12px 4px 6px;
@@ -198,16 +198,27 @@
       overflow: hidden;
     }
 
-    /* Relleno dinámico de nivel dB en vivo */
+    /* Relleno dinámico de nivel dB en vivo (0 dB está al 75% del recorrido: (-18 a +6 = 24 dB)) */
     .db-meter-fill {
       position: absolute;
       top: 0;
       left: 0;
       bottom: 0;
       width: 0%;
-      background: linear-gradient(90deg, var(--green) 0%, var(--green) 60%, var(--amber) 82%, var(--accent) 100%);
+      background: linear-gradient(90deg, var(--green) 0%, var(--green) 72%, var(--amber) 82%, var(--accent) 100%);
       border-radius: 999px;
       transition: width 0.04s linear;
+    }
+
+    /* Marca fija sutil de referencia en 0 dB (75% de la pista) */
+    .db-zero-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 75%;
+      width: 1.5px;
+      background: rgba(255, 255, 255, 0.35);
+      z-index: 2;
     }
 
     /* Marca de pico (Peak hold) */
@@ -218,8 +229,9 @@
       width: 2px;
       left: 0%;
       background: #ffffff;
-      opacity: 0.9;
+      opacity: 0.92;
       transition: left 0.06s linear;
+      z-index: 2;
     }
 
     /* Input range superpuesto transparente para mover el pulgar blanco */
@@ -263,22 +275,22 @@
       cursor: pointer;
     }
 
-    /* Marcas -9, -6, -3, 0, +3, +6, +9 */
+    /* Marcas cada 3 dB: -18, -15, -12, -9, -6, -3, 0, +3, +6 */
     .db-ticks {
       display: flex;
       justify-content: space-between;
       margin-top: 6px;
-      padding: 0 2px;
+      padding: 0 1px;
     }
 
     .db-tick {
       display: flex;
       flex-direction: column;
       align-items: center;
-      font-size: 0.68rem;
+      font-size: 0.65rem;
       color: var(--text-muted);
       font-variant-numeric: tabular-nums;
-      width: 22px;
+      width: 20px;
     }
 
     .db-tick::before {
@@ -292,7 +304,7 @@
 
     .db-tick.zero {
       color: var(--text);
-      font-weight: 600;
+      font-weight: 700;
     }
 
     .db-tick.zero::before {
@@ -626,29 +638,32 @@
         <div class="timer" id="timerDisplay">00:00:00</div>
       </div>
 
-      <!-- Medidor dB (-9 a +9) + Deslizador integrado -->
+      <!-- Medidor dB (-18 a +6) + Deslizador integrado -->
       <div class="db-control-box">
         <div class="db-header-row">
-          <span id="liveDbText">-9.0 dB</span>
+          <span id="liveDbText">-18.0 dB</span>
           <button type="button" class="db-gain-badge" id="gainResetBtn" title="Pulsa para volver a 0.0 dB">0.0 dB</button>
         </div>
 
         <div class="db-slider-wrapper">
           <div class="db-track">
             <div class="db-meter-fill" id="dbMeterFill"></div>
+            <div class="db-zero-line"></div>
             <div class="db-peak-marker" id="dbPeakMarker"></div>
           </div>
-          <input type="range" id="gainSlider" class="db-range-input" min="-9" max="9" step="0.5" value="0" aria-label="Ganancia dB" />
+          <input type="range" id="gainSlider" class="db-range-input" min="-18" max="6" step="0.5" value="0" aria-label="Ganancia dB" />
         </div>
 
         <div class="db-ticks">
+          <span class="db-tick">-18</span>
+          <span class="db-tick">-15</span>
+          <span class="db-tick">-12</span>
           <span class="db-tick">-9</span>
           <span class="db-tick">-6</span>
           <span class="db-tick">-3</span>
           <span class="db-tick zero">0</span>
           <span class="db-tick">+3</span>
           <span class="db-tick">+6</span>
-          <span class="db-tick">+9</span>
         </div>
       </div>
     </main>
@@ -811,6 +826,10 @@
     }
 
     // --- Estado y Configuración ---
+    const DB_MIN = -18;
+    const DB_MAX = 6;
+    const DB_SPAN = DB_MAX - DB_MIN; // 24 dB
+
     const state = {
       channels: Number(localStorage.getItem('ar_channels') || 1),
       bitrate: Number(localStorage.getItem('ar_bitrate') || 128000),
@@ -925,7 +944,7 @@
     let mediaRecorder = null;
     let recordedChunks = [];
     let timeDomainBuffer = null;
-    let peakDb = -9;
+    let peakDb = DB_MIN;
     let lastPeakTime = 0;
     let waveHistory = new Array(64).fill(0);
     let audioReady = false;
@@ -1004,7 +1023,7 @@
       window.addEventListener(evt, ensureAudioAwake, { passive: true });
     });
 
-    // Control de ganancia (-9 a +9 dB)
+    // Control de ganancia (-18 a +6 dB)
     function updateGainFromSlider() {
       state.gainDb = parseFloat(gainSlider.value);
       const sign = state.gainDb > 0 ? '+' : '';
@@ -1025,9 +1044,9 @@
       updateGainFromSlider();
     });
 
-    // Bucle de renderizado: Medidor de dB (-9 a +9) siempre activo + Onda solo al grabar
+    // Bucle de renderizado: Medidor de dB (-18 a +6) siempre activo + Onda solo al grabar
     function renderLoop(now) {
-      let currentDb = -9.0;
+      let currentDb = DB_MIN;
 
       if (audioReady && analyserNode && timeDomainBuffer) {
         if (audioCtx && audioCtx.state === 'suspended') {
@@ -1041,20 +1060,21 @@
           sumSq += s * s;
         }
         const rms = Math.sqrt(sumSq / timeDomainBuffer.length);
-        // Convertir RMS (post-gainNode) a escala visual calibrada de -9 a +9 dB
+        // Convertir RMS (post-gainNode) a dBFS reales
         const dbfs = rms > 0.00001 ? 20 * Math.log10(rms) : -60;
-        // Rango útil: -50 dBFS -> -9 dB | -6 dBFS -> +9 dB
-        const norm = Math.max(0, Math.min(1, (dbfs + 50) / 44));
-        currentDb = -9 + norm * 18;
+        // Calibración: -12 dBFS corresponde al 0 dB óptimo de grabación (-30 dBFS -> -18 dB | -6 dBFS -> +6 dB)
+        const mappedDb = dbfs + 12;
+        currentDb = Math.max(DB_MIN, Math.min(DB_MAX, mappedDb));
 
         if (state.isRecording && !state.isPaused) {
+          const norm = Math.max(0, Math.min(1, (currentDb - DB_MIN) / DB_SPAN));
           waveHistory.push(norm);
           if (waveHistory.length > 64) waveHistory.shift();
         }
       }
 
-      // Actualizar barra medidora de dB
-      const pct = Math.max(0, Math.min(100, ((currentDb + 9) / 18) * 100));
+      // Actualizar barra medidora de dB (-18 a +6 -> 0% a 100%, 0 dB en 75%)
+      const pct = Math.max(0, Math.min(100, ((currentDb - DB_MIN) / DB_SPAN) * 100));
       dbMeterFill.style.width = `${pct}%`;
 
       // Retención de pico (Peak Hold)
@@ -1062,9 +1082,9 @@
         peakDb = currentDb;
         lastPeakTime = now;
       } else {
-        peakDb = Math.max(-9, peakDb - 0.18);
+        peakDb = Math.max(DB_MIN, peakDb - 0.22);
       }
-      const peakPct = Math.max(0, Math.min(100, ((peakDb + 9) / 18) * 100));
+      const peakPct = Math.max(0, Math.min(100, ((peakDb - DB_MIN) / DB_SPAN) * 100));
       dbPeakMarker.style.left = `calc(${peakPct}% - 1px)`;
       liveDbText.textContent = `${currentDb > 0 ? '+' : ''}${currentDb.toFixed(1)} dB`;
 
@@ -1177,7 +1197,6 @@
 
         await saveRecordingToDB(recObj);
 
-        // Guardar también en carpeta elegida si existe File System Access handle
         if (state.dirHandle) {
           try {
             const fileHandle = await state.dirHandle.getFileHandle(fullName, { create: true });
@@ -1192,7 +1211,6 @@
           showToast(`Grabación guardada: ${fullName}`);
         }
 
-        // Preparar siguiente nombre por defecto
         filenameInput.value = generateDefaultFilename();
         state.recordedBytes = 0;
         state.elapsedMs = 0;
@@ -1204,7 +1222,6 @@
       state.isRecording = true;
       state.isPaused = false;
 
-      // UI estado grabando
       recordBtn.classList.add('recording');
       pauseBtn.classList.add('visible');
       recDot.className = 'rec-dot recording';
